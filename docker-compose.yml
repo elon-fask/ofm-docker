@@ -1,0 +1,62 @@
+# Our Free Model — Docker Compose
+# Source: https://github.com/Ebony-Vinyl/dsh-our-free-model
+#
+# Recommended layout when /home/$USER is full (42 workstation):
+#   project  -> /goinfre/$USER/ofm-docker   (this directory)
+#   app data -> ./data                      (bind mount, lives next to project)
+#   images / build cache -> daemon data-root (see scripts/setup-docker-goinfre.sh)
+#
+# Quick start:
+#   ./scripts/setup-docker-goinfre.sh
+#   docker compose up -d --build
+#   docker compose logs -f ofm          # one-time management link
+#   ./scripts/get-key.sh                # print API keys
+#
+# Upgrade to a newer release:
+#   OFM_REF=v2.9.3 docker compose up -d --build
+
+services:
+  ofm:
+    build:
+      context: .
+      args:
+        OFM_REF: ${OFM_REF:-v2.9.2}
+    image: ofm-standalone:${OFM_REF:-v2.9.2}
+    container_name: ofm-standalone
+    environment:
+      # Published port: socat listens here on 0.0.0.0 and forwards to node.
+      OFM_PORT: "18900"
+      ENABLE_SOCAT: "1"
+
+      # Node service binds loopback only on this internal port (never published).
+      # Must differ from OFM_PORT to avoid EADDRINUSE between socat and node.
+      OFM_INTERNAL_PORT: "19000"
+
+      # LAN inference relay: binds 0.0.0.0, inference only, separate key.
+      # Disable with ENABLE_LAN=0 if you only need local access.
+      ENABLE_LAN: "1"
+      LAN_PORT: "18901"
+
+      # "1" = skip startup/periodic model refresh; manual refresh still works.
+      NO_REFRESH: "0"
+      # use node
+      OUR_FREE_MODEL_FREE_TRANSPORT: "node"
+    ports:
+      - "${OFM_PORT:-18900}:18900"   # management UI + local API (via socat)
+      - "${LAN_PORT:-18901}:18901"   # LAN relay (OpenAI-compatible, LAN key)
+    volumes:
+      # Bind mount: settings.json (keys), usage stats, lock file live in
+      # ./data next to this file, so everything stays on /goinfre.
+      - ./data:/data
+    stop_grace_period: 20s
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - "CMD"
+        - "node"
+        - "-e"
+        - "fetch('http://127.0.0.1:19000/').then(r=>process.exit(r.status>=500?1:0)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
